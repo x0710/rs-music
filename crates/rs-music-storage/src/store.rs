@@ -3,7 +3,7 @@ use directories::ProjectDirs;
 use serde::{Deserialize, Serialize};
 use std::{
     fs::{self, File, OpenOptions},
-    io::{self, BufReader, Write},
+    io::{self, BufReader, BufWriter, Write},
     path::{Path, PathBuf},
 };
 
@@ -25,7 +25,11 @@ impl Store {
     pub fn open() -> io::Result<(Self, State)> {
         let dirs = ProjectDirs::from("", "", "rs-music")
             .ok_or_else(|| io::Error::other("User data directory unavailable"))?;
-        let directory = dirs.data_local_dir();
+        Self::open_in(dirs.data_local_dir())
+    }
+
+    /// Open and lock the state snapshot in the supplied data directory.
+    pub fn open_in(directory: &Path) -> io::Result<(Self, State)> {
         fs::create_dir_all(directory)
             .map_err(|error| path_error("Create data directory", directory, error))?;
         let lock_path = directory.join("state.lock");
@@ -82,10 +86,13 @@ fn save_json(path: &Path, value: &(impl Serialize + ?Sized)) -> io::Result<()> {
     let directory = path.parent().expect("data file has a parent");
     let mut file = tempfile::NamedTempFile::new_in(directory)
         .map_err(|error| path_error("Create temporary file for", path, error))?;
-    serde_json::to_writer(&mut file, value)
+    let mut writer = BufWriter::new(&mut file);
+    serde_json::to_writer(&mut writer, value)
         .map_err(|error| path_error("Write JSON for", path, error.into()))?;
-    file.flush()
+    writer
+        .flush()
         .map_err(|error| path_error("Flush temporary file for", path, error))?;
+    drop(writer);
     file.as_file()
         .sync_all()
         .map_err(|error| path_error("Sync temporary file for", path, error))?;

@@ -1,0 +1,7 @@
+[Desktop Entry]
+Type=Application
+Name=rs-music subtitles
+Name[zh_CN]=rs-music 桌面歌词
+Exec=rs-music
+Icon=rs-music
+NoDisplay=true

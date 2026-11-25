@@ -18,7 +18,12 @@ use crate::{
 };
 use rand::seq::IteratorRandom;
 use rs_music_storage::{CloseAction, DownloadSettings, PlaybackMode, QueueTrack, State, Store};
-use std::{collections::HashSet, path::PathBuf, sync::mpsc};
+use std::{
+    collections::HashSet,
+    path::PathBuf,
+    sync::{Arc, mpsc},
+    time::{Duration, Instant},
+};
 
 #[derive(Clone, Copy, PartialEq)]
 enum Page {
@@ -50,9 +55,12 @@ pub struct MusicApp {
     subtitle_return: Page,
     subtitle_window_open: bool,
     query: String,
+    filtered_tracks: Option<Vec<usize>>,
+    queued_local: HashSet<usize>,
     tracks: Vec<PathBuf>,
     queue: Vec<QueueTrack>,
     current: Option<QueueTrack>,
+    play_next: Option<QueueTrack>,
     audio: Audio,
     pause_on_load: bool,
     #[cfg(target_os = "linux")]
@@ -73,7 +81,9 @@ pub struct MusicApp {
     cache_cleanup: pages::settings::CacheCleanup,
     fonts: SystemFonts,
     system_language: Language,
-    store: Option<Store>,
+    store: Option<Arc<Store>>,
+    save_task: Option<tasks::Task<()>>,
+    save_after: Option<Instant>,
     storage_error: Option<(Message, String)>,
     dirty: bool,
     imports: Vec<mpsc::Receiver<Vec<PathBuf>>>,
@@ -157,9 +167,12 @@ impl MusicApp {
             subtitle_return: Page::Library,
             subtitle_window_open: false,
             query: String::new(),
+            filtered_tracks: None,
+            queued_local: seen,
             tracks: state.tracks,
             queue: state.queue,
             current: state.current,
+            play_next: None,
             audio: Audio::default(),
             pause_on_load: false,
             #[cfg(target_os = "linux")]
@@ -180,7 +193,9 @@ impl MusicApp {
             cache_cleanup: pages::settings::CacheCleanup::from_minutes(state.cache_cleanup_minutes),
             fonts: SystemFonts::default(),
             system_language: Language::system(),
-            store,
+            store: store.map(Arc::new),
+            save_task: None,
+            save_after: None,
             storage_error,
             dirty: false,
             imports: Vec::new(),
@@ -226,6 +241,11 @@ impl MusicApp {
                 self.enqueue(entry.clone());
                 self.play(entry, ctx);
             }
+            Action::PlayNext => self.queue_next(entry),
+            Action::CopyTitle => ctx.copy_text(match entry {
+                QueueTrack::Local(id) => title(&self.tracks[id]),
+                QueueTrack::Online(online) => online.track.title,
+            }),
             Action::AddToQueue => self.enqueue(entry),
             Action::RemoveFromQueue => self.remove_from_queue(&entry),
             Action::RemoveFromLibrary => {
@@ -234,24 +254,59 @@ impl MusicApp {
                 }
             }
             Action::Search => {
-                if let QueueTrack::Online(online) = entry {
-                    pages::search::find_track(self, &online.track, ctx);
-                }
+                let query = match entry {
+                    QueueTrack::Local(id) => self.tracks[id]
+                        .file_stem()
+                        .unwrap_or(self.tracks[id].as_os_str())
+                        .to_string_lossy()
+                        .into_owned(),
+                    QueueTrack::Online(online) => {
+                        format!("{} {}", online.track.title, online.track.artist)
+                    }
+                };
+                pages::search::find_track(self, query, ctx);
             }
         }
         ctx.request_repaint();
     }
 
     fn enqueue(&mut self, entry: QueueTrack) {
-        if !self.queue.contains(&entry) {
+        let is_new = match &entry {
+            QueueTrack::Local(id) => self.queued_local.insert(*id),
+            QueueTrack::Online(_) => !self.queue.contains(&entry),
+        };
+        if is_new {
             self.queue.push(entry);
             self.dirty = true;
         }
     }
 
+    fn queue_next(&mut self, entry: QueueTrack) {
+        if self.current.as_ref() == Some(&entry) {
+            return;
+        }
+        self.queue.retain(|item| item != &entry);
+        let index = self
+            .current
+            .as_ref()
+            .and_then(|current| self.queue.iter().position(|item| item == current))
+            .map_or(0, |index| index + 1);
+        if let QueueTrack::Local(id) = &entry {
+            self.queued_local.insert(*id);
+        }
+        self.play_next = Some(entry.clone());
+        self.queue.insert(index, entry);
+        self.dirty = true;
+    }
+
     fn enqueue_batch(&mut self, entries: Vec<QueueTrack>) -> usize {
         let mut known: HashSet<_> = self.queue.iter().collect();
         let is_new: Vec<_> = entries.iter().map(|entry| known.insert(entry)).collect();
+        self.queued_local
+            .extend(entries.iter().filter_map(|entry| match entry {
+                QueueTrack::Local(id) => Some(*id),
+                QueueTrack::Online(_) => None,
+            }));
         let before = self.queue.len();
         self.queue.extend(
             entries
@@ -269,6 +324,9 @@ impl MusicApp {
     }
 
     fn select_track(&mut self, entry: QueueTrack) {
+        if self.play_next.as_ref() == Some(&entry) {
+            self.play_next = None;
+        }
         self.stop_playback();
         self.dirty |= self.current.as_ref() != Some(&entry);
         self.current = Some(entry);
@@ -387,7 +445,18 @@ impl MusicApp {
     fn remove_from_library(&mut self, id: usize) {
         self.remove_from_queue(&QueueTrack::Local(id));
         self.tracks.remove(id);
-        for entry in self.queue.iter_mut().chain(self.current.iter_mut()) {
+        self.filtered_tracks = None;
+        self.queued_local = self
+            .queued_local
+            .drain()
+            .map(|index| if index > id { index - 1 } else { index })
+            .collect();
+        for entry in self
+            .queue
+            .iter_mut()
+            .chain(self.current.iter_mut())
+            .chain(self.play_next.iter_mut())
+        {
             if let QueueTrack::Local(index) = entry
                 && *index > id
             {
@@ -398,6 +467,12 @@ impl MusicApp {
     }
 
     fn remove_from_queue(&mut self, entry: &QueueTrack) {
+        if self.play_next.as_ref() == Some(entry) {
+            self.play_next = None;
+        }
+        if let QueueTrack::Local(id) = entry {
+            self.queued_local.remove(id);
+        }
         self.queue.retain(|item| item != entry);
         if self.current.as_ref() == Some(entry) {
             self.current = None;
@@ -422,6 +497,9 @@ impl MusicApp {
     }
 
     fn next_track(&self, automatic: bool) -> Option<&QueueTrack> {
+        if let Some(entry) = &self.play_next {
+            return Some(entry);
+        }
         let current = self.current.as_ref()?;
         match self.playback_mode {
             PlaybackMode::RepeatOne if automatic => Some(current),
@@ -437,15 +515,20 @@ impl MusicApp {
     }
 
     fn can_go_next(&self) -> bool {
-        self.current.is_some()
-            && match self.playback_mode {
-                PlaybackMode::RepeatAll => !self.queue.is_empty(),
-                PlaybackMode::Shuffle => self.queue.len() > 1,
-                _ => self.neighbor(1).is_some(),
-            }
+        self.play_next.is_some()
+            || self.current.is_some()
+                && match self.playback_mode {
+                    PlaybackMode::RepeatAll => !self.queue.is_empty(),
+                    PlaybackMode::Shuffle => self.queue.len() > 1,
+                    _ => self.neighbor(1).is_some(),
+                }
     }
 
     fn set_volume(&mut self, volume: u8) {
+        if self.volume == volume {
+            return;
+        }
+        self.save_after = Some(Instant::now() + Duration::from_millis(350));
         self.volume = volume;
         if let Some(sink) = self.audio.sink() {
             sink.set_volume(f32::from(volume) / 100.0);
@@ -485,41 +568,76 @@ impl MusicApp {
                     .filter(|path| known.insert(path.clone())),
             );
             let added = self.tracks.len() - count;
-            self.dirty |= added != 0;
+            if added != 0 {
+                self.filtered_tracks = None;
+                self.dirty = true;
+            }
             tracing::info!(added, total = self.tracks.len(), "Local import completed");
         }
     }
 
-    fn save_changes(&mut self) {
-        if !std::mem::take(&mut self.dirty) {
-            return;
+    fn snapshot(&self) -> State {
+        State {
+            zoom_factor: self.zoom_factor,
+            cache_cleanup_minutes: self.cache_cleanup.minutes(),
+            theme: self.theme,
+            language: self.language_preference,
+            font_family: self.font_family.clone(),
+            close_action: self.close_action,
+            downloads: self.downloads.clone(),
+            tracks: self.tracks.clone(),
+            queue: self.queue.clone(),
+            current: self.current.clone(),
+            playback_mode: self.playback_mode,
+            volume: self.volume,
+            sources: self.hall.saved.clone(),
+            source_selection: Some(self.hall.selection()),
+            auto_switch_source: self.hall.auto_switch_source,
+            source_successes: self.hall.source_successes.clone(),
         }
-        if let Some(store) = &self.store {
-            tracing::debug!("Saving application state");
-            let state = State {
-                zoom_factor: self.zoom_factor,
-                cache_cleanup_minutes: self.cache_cleanup.minutes(),
-                theme: self.theme,
-                language: self.language_preference,
-                font_family: self.font_family.clone(),
-                close_action: self.close_action,
-                downloads: self.downloads.clone(),
-                tracks: self.tracks.clone(),
-                queue: self.queue.clone(),
-                current: self.current.clone(),
-                playback_mode: self.playback_mode,
-                volume: self.volume,
-                sources: self.hall.saved.clone(),
-                source_selection: Some(self.hall.selection()),
-                auto_switch_source: self.hall.auto_switch_source,
-                source_successes: self.hall.source_successes.clone(),
+    }
+
+    fn save_changes(&mut self, ctx: &egui::Context) -> bool {
+        let mut completed = false;
+        let Some(store) = &self.store else {
+            return false;
+        };
+        if let Some(task) = &self.save_task {
+            let Some(result) = tasks::finished(task) else {
+                return completed;
             };
-            self.storage_error = store.save(&state).err().map(|error| {
-                let error = rs_music_core::error_details(&error);
-                tracing::warn!(%error, "Could not save application state");
-                (Message::SaveFailed, error)
-            });
+            completed = true;
+            self.save_task = None;
+            match result {
+                Ok(()) => self.storage_error = None,
+                Err(error) => {
+                    tracing::warn!(%error, "Could not save application state");
+                    self.storage_error = Some((Message::SaveFailed, error));
+                    self.dirty = true;
+                    self.save_after = Some(Instant::now() + Duration::from_secs(5));
+                }
+            }
         }
+        if !self.dirty {
+            return completed;
+        }
+        if let Some(remaining) = self
+            .save_after
+            .and_then(|deadline| deadline.checked_duration_since(Instant::now()))
+        {
+            ctx.request_repaint_after(remaining);
+            return completed;
+        }
+        self.save_after = None;
+        let state = self.snapshot();
+        let store = Arc::clone(store);
+        self.dirty = false;
+        self.save_task = Some(tasks::spawn(ctx, move || {
+            store
+                .save(&state)
+                .map_err(|err| rs_music_core::error_details(&err))
+        }));
+        completed
     }
 
     pub(crate) fn tick(&mut self, ctx: &egui::Context) -> bool {
@@ -536,8 +654,12 @@ impl MusicApp {
                 self.play(entry, ctx);
             }
         }
-        self.save_changes();
-        audio_finished || search_changed || queue_changed || self.imports.len() != pending_imports
+        let save_completed = self.save_changes(ctx);
+        save_completed
+            || audio_finished
+            || search_changed
+            || queue_changed
+            || self.imports.len() != pending_imports
     }
     pub(crate) fn show(&mut self, ctx: &egui::Context) {
         // egui 在下一帧应用缩放。只从真实窗口读取，托盘后台使用独立的 Context。
@@ -569,9 +691,20 @@ impl MusicApp {
             .frame(
                 egui::Frame::new()
                     .fill(ctx.style().visuals.window_fill)
-                    .inner_margin(16),
+                    .inner_margin(egui::Margin::symmetric(16, 10)),
             )
-            .show(ctx, |ui| widgets::player_bar::show(self, ui));
+            .show(ctx, |ui| {
+                ui.vertical_centered(|ui| {
+                    let size = egui::vec2(ui.available_width().min(880.0), 0.0);
+                    ui.allocate_ui_with_layout(
+                        size,
+                        egui::Layout::top_down(egui::Align::Min),
+                        |ui| {
+                            widgets::player_bar::show(self, ui);
+                        },
+                    );
+                });
+            });
         widgets::navigation::show(ctx, self);
         egui::CentralPanel::default()
             .frame(
@@ -590,12 +723,30 @@ impl MusicApp {
         if self.subtitle_window_open {
             self.subtitle_window_open = subtitle_window::show(self, ctx);
         }
-        self.save_changes();
+        self.save_changes(ctx);
+    }
+}
+
+impl Drop for MusicApp {
+    fn drop(&mut self) {
+        if let Some(task) = self.save_task.take() {
+            self.dirty |= !matches!(task.recv(), Ok(Ok(())));
+        }
+        if self.dirty
+            && let Some(store) = &self.store
+            && let Err(error) = store.save(&self.snapshot())
+        {
+            tracing::error!(%error, "Could not save final application state");
+        }
     }
 }
 
 #[cfg(not(target_os = "linux"))]
 impl eframe::App for MusicApp {
+    fn clear_color(&self, _: &egui::Visuals) -> [f32; 4] {
+        [0.0; 4]
+    }
+
     fn update(&mut self, ctx: &egui::Context, _: &mut eframe::Frame) {
         self.tick(ctx);
         self.show(ctx);
@@ -618,6 +769,80 @@ pub(crate) fn prepare_ime_commits(events: &mut Vec<egui::Event>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn play_next_moves_one_entry_and_overrides_shuffle_and_repeat_once() {
+        let ctx = egui::Context::default();
+        let mut app = MusicApp::from_state(
+            &ctx,
+            State {
+                tracks: ["a", "b", "c", "d"].map(PathBuf::from).to_vec(),
+                queue: (0..4).map(QueueTrack::Local).collect(),
+                current: Some(QueueTrack::Local(2)),
+                ..Default::default()
+            },
+            None,
+            None,
+        );
+        app.queue_next(QueueTrack::Local(1));
+        assert!(app.queue == [0, 2, 1, 3].map(QueueTrack::Local));
+        app.remove_from_library(0);
+        for mode in [PlaybackMode::Shuffle, PlaybackMode::RepeatOne] {
+            app.playback_mode = mode;
+            assert!(app.can_go_next());
+            assert!(app.next_track(false) == Some(&QueueTrack::Local(0)));
+            assert!(app.next_track(true) == Some(&QueueTrack::Local(0)));
+        }
+        app.select_track(QueueTrack::Local(0));
+        assert!(app.play_next.is_none());
+        app.queue_next(QueueTrack::Local(2));
+        app.remove_from_queue(&QueueTrack::Local(2));
+        assert!(app.play_next.is_none());
+    }
+
+    #[test]
+    fn volume_changes_coalesce_and_exit_flushes_the_latest_snapshot() {
+        let ctx = egui::Context::default();
+        let directory = tempfile::tempdir().unwrap();
+        let (store, state) = Store::open_in(directory.path()).unwrap();
+        let mut app = MusicApp::from_state(&ctx, state, Some(store), None);
+        for volume in [12, 24, 36] {
+            app.set_volume(volume);
+            app.save_changes(&ctx);
+            assert!(app.save_task.is_none());
+        }
+        assert!(!directory.path().join("state.json").exists());
+        app.save_after = None;
+        app.save_changes(&ctx);
+        assert!(app.save_task.is_some());
+        app.set_volume(48);
+        drop(app);
+        assert_eq!(Store::open_in(directory.path()).unwrap().1.volume, 48);
+    }
+
+    #[test]
+    fn failed_snapshot_retries_without_another_edit() {
+        let ctx = egui::Context::default();
+        let directory = tempfile::tempdir().unwrap();
+        let (store, state) = Store::open_in(directory.path()).unwrap();
+        let path = directory.path().join("state.json");
+        std::fs::create_dir(&path).unwrap();
+        let mut app = MusicApp::from_state(&ctx, state, Some(store), None);
+        app.dirty = true;
+        app.save_changes(&ctx);
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while !app.save_changes(&ctx) {
+            assert!(Instant::now() < deadline);
+            std::thread::yield_now();
+        }
+        assert!(app.dirty && app.storage_error.is_some() && app.save_after.is_some());
+        std::fs::remove_dir(path).unwrap();
+        app.save_after = None;
+        app.save_changes(&ctx);
+        assert!(app.save_task.is_some());
+        drop(app);
+        assert!(directory.path().join("state.json").is_file());
+    }
 
     #[test]
     fn settings_restore_zoom_and_cleanup_range_before_the_first_frame() {

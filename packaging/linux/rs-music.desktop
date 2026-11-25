@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=rs-music
+Exec=rs-music
+Icon=rs-music
+Terminal=false
+Categories=AudioVideo;Audio;Player;
+StartupWMClass=rs-music

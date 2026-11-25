@@ -426,7 +426,14 @@ impl TrackRows<'_> {
                         track.audio_url.is_some() || (track.id.is_some() && self.playable);
                     let actions = [
                         (Action::Play, can_play),
-                        (Action::AddToQueue, !self.queue.contains(&entry)),
+                        (
+                            if self.queue.contains(&entry) {
+                                Action::RemoveFromQueue
+                            } else {
+                                Action::AddToQueue
+                            },
+                            true,
+                        ),
                         (Action::Search, true),
                     ];
                     let mut row = TrackRow::new(&entry, &[], self.current == Some(&entry));

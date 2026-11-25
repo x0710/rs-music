@@ -347,3 +347,23 @@ fn deleting_sources_reindexes_selection_and_restores_builtin_search() {
     assert_eq!(hall.selection().source, None);
     assert!(matches!(hall.source, Source::ITunes));
 }
+
+#[test]
+fn consecutive_searches_keep_only_the_latest_waiting_query_and_discard_stale_errors() {
+    let ctx = egui::Context::default();
+    let mut app = MusicApp::from_state(&ctx, Default::default(), None, None);
+    let (sender, task) = mpsc::channel();
+    app.hall.search = Some(task);
+    app.hall.search_current = true;
+    for query in ["first", "second", "latest"] {
+        app.hall.query = query.to_owned();
+        assert!(app.hall.submit_search(&ctx));
+        assert!(app.hall.search_busy());
+        assert_eq!(app.hall.pending_search.as_ref().unwrap().1, query);
+    }
+    app.hall.select(Source::ITunes);
+    assert!(!app.hall.search_busy());
+    sender.send(Err("outdated".into())).unwrap();
+    assert!(poll(&mut app, &ctx));
+    assert!(app.hall.error.is_none() && app.hall.search.is_none());
+}

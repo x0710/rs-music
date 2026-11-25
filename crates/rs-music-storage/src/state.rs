@@ -9,6 +9,10 @@ pub enum ThemePreference {
     System,
     Light,
     Dark,
+    Midnight,
+    Plum,
+    Parchment,
+    Coast,
 }
 
 #[derive(Clone, Copy, Default, PartialEq, Serialize, Deserialize)]

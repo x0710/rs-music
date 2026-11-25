@@ -5,6 +5,11 @@ license.workspace = true
 edition = "2024"
 repository.workspace = true
 
+[package.metadata.bundle]
+name = "rs-music"
+identifier = "io.github.x0710.rs-music"
+icon = ["crates/rs-music-gui/assets/rs-music.png"]
+
 [workspace]
 members = ["crates/rs-music-core", "crates/rs-music-gui", "crates/rs-music-storage"]
 resolver = "3"
@@ -16,3 +21,6 @@ repository = "https://github.com/x0710/rs-music"
 
 [dependencies]
 rs-music-gui = { path = "crates/rs-music-gui" }
+
+[build-dependencies]
+embed-resource = "3"

@@ -101,6 +101,8 @@ macro_rules! messages {
 }
 
 messages! {
+    PlayNext => "Play next", "下一首播放";
+    CopyTitle => "Copy song title", "复制歌名";
     Settings => "Settings", "设置";
     About => "About", "关于";
     AboutDescription => "An open-source desktop music player built with Rust and egui.", "使用 Rust 和 egui 开发的开源桌面音乐播放器。";
@@ -122,6 +124,10 @@ messages! {
     ExitApplication => "Quit application", "退出应用";
     Theme => "Appearance", "外观";
     Light => "Light", "亮色";
+    Midnight => "Midnight", "午夜蓝";
+    Plum => "Blackberry", "黑莓紫";
+    Parchment => "Parchment", "羊皮纸";
+    Coast => "Sea Glass", "海玻璃";
     Dark => "Dark", "暗色";
     System => "Follow system", "跟随系统";
     Hall => "Music hall", "音乐大厅";

@@ -40,6 +40,7 @@ pub(super) fn show(app: &MusicApp, ctx: &egui::Context) -> bool {
     let builder = egui::ViewportBuilder::default()
         .with_title(language.text(Message::Subtitles))
         .with_app_id("rs-music-subtitles")
+        .with_icon(crate::app_icon())
         .with_transparent(true)
         .with_always_on_top()
         .with_decorations(false)

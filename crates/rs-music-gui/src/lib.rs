@@ -40,11 +40,23 @@ pub fn run() -> eframe::Result {
     result
 }
 
+fn app_icon() -> std::sync::Arc<eframe::egui::IconData> {
+    static ICON: std::sync::LazyLock<std::sync::Arc<eframe::egui::IconData>> =
+        std::sync::LazyLock::new(|| {
+            eframe::icon_data::from_png_bytes(include_bytes!("../assets/rs-music.png"))
+                .expect("embedded rs-music icon is a valid PNG")
+                .into()
+        });
+    ICON.clone()
+}
+
 fn native_options() -> eframe::NativeOptions {
     #[cfg(target_os = "linux")]
     let x11 = std::env::var("RS_MUSIC_WINDOW_BACKEND").as_deref() == Ok("x11");
     eframe::NativeOptions {
         viewport: eframe::egui::ViewportBuilder::default()
+            .with_app_id("rs-music")
+            .with_icon(app_icon())
             .with_transparent(true)
             .with_inner_size([1040.0, 680.0])
             .with_min_inner_size([760.0, 480.0]),

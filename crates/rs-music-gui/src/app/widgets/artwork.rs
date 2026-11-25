@@ -1,4 +1,4 @@
-use eframe::egui::{self, Color32, Pos2, Rect, Shape, Stroke, vec2};
+use eframe::egui::{self, Pos2, Rect, Shape, Stroke, vec2};
 
 pub(in crate::app) fn show(
     ui: &mut egui::Ui,
@@ -18,21 +18,23 @@ pub(in crate::app) fn show(
             .corner_radius(6)
             .paint_at(ui, rect);
     } else if ui.is_rect_visible(rect) {
-        placeholder(ui.painter(), rect);
+        placeholder(ui, rect);
     }
     response
 }
 
-fn placeholder(painter: &egui::Painter, rect: Rect) {
-    let accent = Color32::from_rgb(137, 221, 184);
+fn placeholder(ui: &egui::Ui, rect: Rect) {
+    let painter = ui.painter();
+    let visuals = ui.visuals();
+    let accent = visuals.selection.stroke.color;
     let edge = rect.width();
     let at = |x, y| Pos2::new(rect.left() + edge * x, rect.top() + edge * y);
-    painter.rect_filled(rect, 6, Color32::from_rgb(32, 58, 57));
-    painter.circle_filled(rect.center(), edge * 0.38, Color32::from_rgb(23, 43, 45));
+    painter.rect_filled(rect, 6, visuals.selection.bg_fill);
+    painter.circle_filled(rect.center(), edge * 0.38, visuals.window_fill);
     painter.circle_stroke(
         rect.center(),
         edge * 0.31,
-        Stroke::new(edge * 0.018, Color32::from_rgb(53, 83, 77)),
+        Stroke::new(edge * 0.018, visuals.window_stroke.color),
     );
     painter.add(Shape::ellipse_filled(
         at(0.45, 0.65),

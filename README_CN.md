@@ -14,6 +14,14 @@ cargo run --release
 
 Linux 默认使用原生 Wayland。纯 X11 环境可设置 `RS_MUSIC_WINDOW_BACKEND=x11` 显式选择 X11。
 
+在 Linux 上，从仓库根目录安装图标和桌面入口后，应用菜单和 Wayland 任务切换器即可匹配项目图标。桌面入口通过桌面会话的 PATH 查找 rs-music 可执行文件。
+
+```sh
+data_dir="${XDG_DATA_HOME:-$HOME/.local/share}"
+install -Dm644 crates/rs-music-gui/assets/rs-music.svg "$data_dir/icons/hicolor/scalable/apps/rs-music.svg"
+install -Dm644 -t "$data_dir/applications" packaging/linux/*.desktop
+```
+
 Linux 通过 Fontconfig 查找系统字体和中文回退字体。可在「设置 → 界面 → 界面字体」切换，选择会在重启后保留。
 
 Linux 默认关闭窗口后在后台继续运行。托盘可恢复窗口或退出应用，可在「设置 → 界面 → 关闭窗口时」改为直接退出。桌面需要有系统托盘，例如 Waybar 的 `tray` 模块。托盘不可用时，关闭窗口会退出。

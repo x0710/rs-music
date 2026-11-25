@@ -59,28 +59,33 @@ impl Tray for Menu {
     }
 
     fn icon_pixmap(&self) -> Vec<ksni::Icon> {
-        const SIZE: i32 = 24;
-        let mut data = Vec::with_capacity((SIZE * SIZE * 4) as usize);
-        for y in 0..SIZE {
-            for x in 0..SIZE {
-                let stem = ((9..=11).contains(&x) && (5..=17).contains(&y))
-                    || ((17..=19).contains(&x) && (3..=15).contains(&y));
-                let beam = (9..=19).contains(&x) && (4..=7).contains(&(y + (x - 9) / 4));
-                let head = [(7, 17), (15, 15)]
-                    .into_iter()
-                    .any(|(cx, cy)| 4 * (x - cx).pow(2) + 9 * (y - cy).pow(2) <= 36);
-                data.extend(if stem || beam || head {
-                    [255, 137, 221, 184]
-                } else {
-                    [0; 4]
-                });
-            }
-        }
-        vec![ksni::Icon {
-            width: SIZE,
-            height: SIZE,
-            data,
-        }]
+        static PIXMAPS: std::sync::LazyLock<Vec<ksni::Icon>> = std::sync::LazyLock::new(|| {
+            [16, 24, 32, 48]
+                .into_iter()
+                .map(|size| {
+                    let image = egui_extras::image::load_svg_bytes_with_size(
+                        include_bytes!("../assets/rs-music.svg"),
+                        egui::load::SizeHint::Width(size),
+                        &Default::default(),
+                    )
+                    .expect("embedded tray icon is a valid SVG");
+                    let data = image
+                        .pixels
+                        .iter()
+                        .flat_map(|pixel| {
+                            let [r, g, b, a] = pixel.to_srgba_unmultiplied();
+                            [a, r, g, b]
+                        })
+                        .collect();
+                    ksni::Icon {
+                        width: size as i32,
+                        height: size as i32,
+                        data,
+                    }
+                })
+                .collect()
+        });
+        PIXMAPS.clone()
     }
 
     fn activate(&mut self, _x: i32, _y: i32) {
@@ -126,6 +131,10 @@ struct Window<'a> {
 }
 
 impl eframe::App for Window<'_> {
+    fn clear_color(&self, _: &egui::Visuals) -> [f32; 4] {
+        [0.0; 4]
+    }
+
     fn raw_input_hook(&mut self, _: &egui::Context, input: &mut egui::RawInput) {
         input.system_theme = self
             .signal
@@ -191,7 +200,7 @@ pub(crate) fn run() -> eframe::Result {
     });
     let app = Arc::new(Mutex::<Option<MusicApp>>::new(None));
     let (stop, stopped) = mpsc::channel::<()>();
-    std::thread::scope(|scope| {
+    let result = std::thread::scope(|scope| {
         let signal = &signal;
         let worker_app = Arc::clone(&app);
         scope.spawn(move || {
@@ -235,7 +244,10 @@ pub(crate) fn run() -> eframe::Result {
         let result = run_windows(&app, signal);
         drop(stop);
         result
-    })
+    });
+    // Flush the final snapshot even if a media-control handle still owns the Arc.
+    app.lock().unwrap().take();
+    result
 }
 
 fn run_windows(app: &Mutex<Option<MusicApp>>, signal: &Arc<WindowSignal>) -> eframe::Result {

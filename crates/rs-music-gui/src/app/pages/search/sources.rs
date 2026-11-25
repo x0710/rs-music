@@ -33,7 +33,6 @@ pub(super) fn poll_import(app: &mut MusicApp, ctx: &egui::Context) -> bool {
                     app.hall.catalog = Some(source);
                     app.hall.catalog_index = Some(index);
                     app.dirty = true;
-                    app.hall.search = None;
                     app.hall.tracks.clear();
                     app.hall.error = None;
                     app.hall.search_first_page(ctx);
@@ -209,7 +208,7 @@ impl Hall {
         self.catalog = None;
         self.catalog_index = None;
         self.preferred_selection = None;
-        self.search = None;
+        self.invalidate_search();
         self.download = None;
         self.submitted_query.clear();
         self.page = 1;

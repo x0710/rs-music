@@ -14,6 +14,14 @@ cargo run --release
 
 On Linux, rs-music uses native Wayland by default. Set `RS_MUSIC_WINDOW_BACKEND=x11` for an X11-only session.
 
+For the Linux launcher and Wayland task switcher, install the icon and desktop entries from the repository root. The launcher expects the rs-music executable on the desktop session’s PATH.
+
+```sh
+data_dir="${XDG_DATA_HOME:-$HOME/.local/share}"
+install -Dm644 crates/rs-music-gui/assets/rs-music.svg "$data_dir/icons/hicolor/scalable/apps/rs-music.svg"
+install -Dm644 -t "$data_dir/applications" packaging/linux/*.desktop
+```
+
 On Linux, Fontconfig finds installed system fonts and Chinese glyph fallbacks. Choose an interface font in Settings under Interface. The selection is saved across restarts.
 
 On Linux, closing the window keeps playback running in the system tray by default. Use the tray menu to restore the window or quit. The close action can be changed under Settings → Interface. If a tray host such as the Waybar tray module is unavailable, closing the window quits.

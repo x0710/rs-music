@@ -4,7 +4,7 @@ use crate::{
         Message, MusicApp, Page,
         widgets::{
             pagination,
-            track_row::{Action, interactive_row},
+            track_row::{Action, interactive_row, show_track_title, track_menu},
         },
     },
     i18n::Language,
@@ -17,7 +17,7 @@ fn show_search_history(hall: &mut Hall, language: Language, ui: &mut egui::Ui) -
         return false;
     }
 
-    let can_search = hall.catalog().is_some() && hall.search.is_none();
+    let can_search = hall.catalog().is_some();
     let mut selected = None;
     let clear = ui
         .horizontal(|ui| {
@@ -58,13 +58,11 @@ fn show_search_history(hall: &mut Hall, language: Language, ui: &mut egui::Ui) -
     }
 }
 
-pub(in crate::app) fn find_track(app: &mut MusicApp, track: &Track, ctx: &egui::Context) {
+pub(in crate::app) fn find_track(app: &mut MusicApp, query: String, ctx: &egui::Context) {
     let hall = &mut app.hall;
-    hall.query = format!("{} {}", track.title, track.artist)
-        .trim()
-        .to_owned();
+    hall.query = query.trim().to_owned();
     if hall.submit_search(ctx) {
-        hall.save_search_history(app.store.as_ref());
+        hall.save_search_history(app.store.as_deref());
     }
     app.page = Page::Search;
 }
@@ -90,7 +88,7 @@ pub(super) fn show_search_toolbar(hall: &mut Hall, language: Language, ui: &mut 
                         }
                     });
             }
-            let can_search = has_catalog && hall.search.is_none() && !hall.query.trim().is_empty();
+            let can_search = has_catalog && !hall.query.trim().is_empty();
             let submit = ui
                 .add_enabled(
                     can_search,
@@ -118,7 +116,6 @@ pub(super) fn show_search_toolbar(hall: &mut Hall, language: Language, ui: &mut 
             };
             (submit || enter)
                 && has_catalog
-                && hall.search.is_none()
                 && !hall.query.trim().is_empty()
                 && hall.submit_search(ui.ctx())
         })
@@ -197,7 +194,7 @@ pub(in crate::app) fn show(app: &mut MusicApp, ui: &mut egui::Ui) {
     show_platform_tabs(hall, language, ui);
     ui.separator();
     if history_changed {
-        hall.save_search_history(app.store.as_ref());
+        hall.save_search_history(app.store.as_deref());
     }
     if hall.catalog().is_none() {
         ui.label(language.text(Message::ImportSearchCatalog));
@@ -206,15 +203,15 @@ pub(in crate::app) fn show(app: &mut MusicApp, ui: &mut egui::Ui) {
         ui.colored_label(ui.visuals().error_fg_color, language.text(*message))
             .on_hover_text(error);
     }
-    if hall.search.is_some() {
+    if hall.search_busy() {
         ui.label(language.text(Message::Searching));
     }
     if let Some((message, error)) = &hall.error {
         ui.colored_label(ui.visuals().error_fg_color, language.text(*message))
             .on_hover_text(error);
     }
-    let picked = results(hall, language, ui);
-    let idle = hall.search.is_none();
+    let picked = results(hall, &app.queue, app.current.as_ref(), language, ui);
+    let idle = !hall.search_busy();
     if !hall.submitted_query.is_empty()
         && let Some(page) = pagination::show(ui, language, hall.page, idle, idle && hall.has_next)
     {
@@ -226,7 +223,13 @@ pub(in crate::app) fn show(app: &mut MusicApp, ui: &mut egui::Ui) {
     app.dirty |= before != app.hall.selection();
 }
 
-fn results(hall: &Hall, language: Language, ui: &mut egui::Ui) -> Option<(Track, Action)> {
+fn results(
+    hall: &Hall,
+    queue: &[rs_music_storage::QueueTrack],
+    current: Option<&rs_music_storage::QueueTrack>,
+    language: Language,
+    ui: &mut egui::Ui,
+) -> Option<(Track, Action)> {
     let mut picked = None;
     egui::ScrollArea::vertical()
         .id_salt((&hall.platform, &hall.submitted_query, hall.page))
@@ -235,28 +238,76 @@ fn results(hall: &Hall, language: Language, ui: &mut egui::Ui) -> Option<(Track,
             for track in &hall.tracks {
                 let playable = hall.can_play_search_result(track);
                 let enabled = playable && hall.download.is_none();
-                let action = interactive_row(ui, enabled, |ui| {
-                    ui.horizontal_wrapped(|ui| {
-                        let reason = if playable {
-                            Message::LoadingAudio
-                        } else if track.id.is_none() && !hall.platform.is_empty() {
-                            Message::MissingPlaybackId
-                        } else {
-                            Message::NoCompatiblePlaybackSource
-                        };
-                        let play = ui
-                            .add_enabled(enabled, egui::Button::new(language.text(Message::Play)))
-                            .on_disabled_hover_text(language.text(reason))
-                            .clicked();
-                        if !playable && let Some(url) = &track.store_url {
-                            ui.hyperlink_to(language.text(Message::ViewOnITunes), url.as_str());
-                        }
-                        ui.strong(&track.title);
-                        ui.label(&track.artist);
-                        play.then_some(Action::Play)
-                    })
-                    .inner
-                });
+                let action = ui
+                    .push_id(
+                        (
+                            &hall.submitted_query,
+                            hall.page,
+                            &track.id,
+                            &track.title,
+                            &track.artist,
+                        ),
+                        |ui| {
+                            interactive_row(
+                                ui,
+                                enabled,
+                                |ui| {
+                                    let entry = hall.online_track(track.clone()).into();
+                                    track_menu(
+                                        ui,
+                                        language,
+                                        enabled,
+                                        current == Some(&entry),
+                                        queue.contains(&entry),
+                                        false,
+                                    )
+                                },
+                                |ui| {
+                                    ui.allocate_ui_with_layout(
+                                        egui::vec2(
+                                            ui.available_width(),
+                                            2.0 * ui.text_style_height(&egui::TextStyle::Body)
+                                                + ui.spacing().item_spacing.y,
+                                        ),
+                                        egui::Layout::right_to_left(egui::Align::Center),
+                                        |ui| {
+                                            let reason = if playable {
+                                                Message::LoadingAudio
+                                            } else if track.id.is_none()
+                                                && !hall.platform.is_empty()
+                                            {
+                                                Message::MissingPlaybackId
+                                            } else {
+                                                Message::NoCompatiblePlaybackSource
+                                            };
+                                            let play = ui
+                                                .add_enabled(
+                                                    enabled,
+                                                    egui::Button::new(language.text(Message::Play)),
+                                                )
+                                                .on_disabled_hover_text(language.text(reason))
+                                                .clicked();
+                                            if !playable && let Some(url) = &track.store_url {
+                                                ui.hyperlink_to(
+                                                    language.text(Message::ViewOnITunes),
+                                                    url.as_str(),
+                                                );
+                                            }
+                                            show_track_title(
+                                                ui,
+                                                egui::RichText::new(&track.title).strong(),
+                                                &track.artist,
+                                                &track.title,
+                                            );
+                                            play.then_some(Action::Play)
+                                        },
+                                    )
+                                    .inner
+                                },
+                            )
+                        },
+                    )
+                    .inner;
                 if let Some(action) = action {
                     picked = Some((track.clone(), action));
                 }

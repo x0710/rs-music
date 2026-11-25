@@ -1,5 +1,5 @@
 use super::super::{Message, MusicApp, Page};
-use super::artwork;
+use super::{artwork, track_row::show_track_title};
 use crate::{
     audio::{ArchiveState, DownloadProgress},
     i18n::Language,
@@ -24,20 +24,12 @@ pub(in crate::app) fn show(app: &mut MusicApp, ui: &mut egui::Ui) {
             .audio
             .sink()
             .and_then(|_| app.now_playing.current_line(app.audio.position()));
-        let title = egui::Label::new(RichText::new(&track).strong()).truncate();
-        if let Some(lyric) = lyric {
-            ui.scope(|ui| {
-                ui.set_max_width(ui.available_width() * 0.4);
-                ui.add(title).on_hover_text(&track);
-            });
-            ui.add(
-                egui::Label::new(RichText::new(lyric).color(ui.visuals().selection.stroke.color))
-                    .truncate(),
-            )
-            .on_hover_text(lyric);
-        } else {
-            ui.add(title).on_hover_text(track);
-        }
+        show_track_title(
+            ui,
+            RichText::new(&track).size(18.0).strong(),
+            lyric.unwrap_or_default(),
+            &track,
+        );
     });
     if matches!(app.current, Some(QueueTrack::Online(_)))
         && let Some(source) = &app.hall.fallback_source
@@ -94,68 +86,165 @@ pub(in crate::app) fn show(app: &mut MusicApp, ui: &mut egui::Ui) {
             app.choose_audio_save(save, ui.ctx());
         }
     }
-    ui.horizontal_wrapped(|ui| {
-        if let Some(id) = app.previous_track().cloned()
-            && ui.button(language.text(Message::Previous)).clicked()
-        {
-            app.play(id, ui.ctx());
-        }
-        let button = if app.audio.playing() {
-            language.text(Message::Pause)
-        } else {
-            language.text(Message::Play)
-        };
-        let can_play = app.hall.download.is_none() && app.has_playback_selection();
-        if ui
-            .add_enabled(can_play, egui::Button::new(button))
-            .clicked()
-        {
-            app.toggle_playback(ui.ctx());
-        }
-        if ui
-            .add_enabled(
-                app.can_go_next(),
-                egui::Button::new(language.text(Message::Next)),
-            )
-            .clicked()
-            && let Some(id) = app.next_track(false).cloned()
-        {
-            app.play(id, ui.ctx());
-        }
-
-        app.dirty |= super::playback_mode::show(ui, language, &mut app.playback_mode);
-
-        if app.hall.download.is_some() {
+    ui.add_space(4.0);
+    if ui.available_width() >= 660.0 {
+        ui.columns(3, |columns| {
+            columns[0].horizontal_wrapped(|ui| playback_options(app, language, ui));
+            centered_transport(app, language, &mut columns[1]);
+            columns[2].horizontal(|ui| volume_control(app, language, ui));
+        });
+    } else {
+        centered_transport(app, language, ui);
+        ui.horizontal_wrapped(|ui| {
+            playback_options(app, language, ui);
+            volume_control(app, language, ui);
+        });
+    }
+    if app.hall.download.is_some() {
+        ui.horizontal(|ui| {
             ui.spinner();
-            ui.colored_label(
-                ui.visuals().weak_text_color(),
-                language.text(Message::LoadingAudio),
-            );
-        } else if app.audio.buffering() {
-            ui.colored_label(
-                ui.visuals().weak_text_color(),
-                language.text(Message::Buffering),
-            );
-        }
-        if app.now_playing.has_track() || app.subtitle_window_open {
-            ui.toggle_value(
-                &mut app.subtitle_window_open,
-                language.text(Message::Subtitles),
-            );
-        }
-        ui.label(language.text(Message::Volume));
-        let mut volume = app.volume;
-        if ui
-            .add(egui::Slider::new(&mut volume, 0..=100).suffix("%"))
-            .changed()
-        {
-            app.set_volume(volume);
-        }
-    });
+            ui.weak(language.text(Message::LoadingAudio));
+        });
+    } else if app.audio.buffering() {
+        ui.weak(language.text(Message::Buffering));
+    }
     if let Some((message, detail)) = &app.playback_error {
         ui.colored_label(ui.visuals().error_fg_color, language.text(*message))
             .on_hover_text(detail);
     }
+}
+
+const SKIP_WIDTH: f32 = 36.0;
+const PLAY_WIDTH: f32 = 44.0;
+
+fn centered_transport(app: &mut MusicApp, language: Language, ui: &mut egui::Ui) {
+    ui.horizontal(|ui| {
+        let width = 2.0 * SKIP_WIDTH + PLAY_WIDTH + 2.0 * ui.spacing().item_spacing.x;
+        ui.add_space(((ui.available_width() - width) * 0.5).max(0.0));
+        let previous = app.previous_track();
+        if transport_button(ui, language, Transport::Previous, previous.is_some()).clicked()
+            && let Some(entry) = previous.cloned()
+        {
+            app.play(entry, ui.ctx());
+        }
+        let toggle = if app.audio.playing() {
+            Transport::Pause
+        } else {
+            Transport::Play
+        };
+        let can_play = app.hall.download.is_none() && app.has_playback_selection();
+        if transport_button(ui, language, toggle, can_play).clicked() {
+            app.toggle_playback(ui.ctx());
+        }
+        if transport_button(ui, language, Transport::Next, app.can_go_next()).clicked()
+            && let Some(id) = app.next_track(false).cloned()
+        {
+            app.play(id, ui.ctx());
+        }
+    });
+}
+
+fn playback_options(app: &mut MusicApp, language: Language, ui: &mut egui::Ui) {
+    app.dirty |= super::playback_mode::show(ui, language, &mut app.playback_mode);
+
+    if app.now_playing.has_track() || app.subtitle_window_open {
+        ui.toggle_value(
+            &mut app.subtitle_window_open,
+            language.text(Message::Subtitles),
+        );
+    }
+}
+
+fn volume_control(app: &mut MusicApp, language: Language, ui: &mut egui::Ui) {
+    ui.label(language.text(Message::Volume));
+    let mut volume = app.volume;
+    if ui
+        .add(egui::Slider::new(&mut volume, 0..=100).suffix("%"))
+        .changed()
+    {
+        app.set_volume(volume);
+    }
+}
+
+#[derive(Clone, Copy)]
+enum Transport {
+    Previous,
+    Play,
+    Pause,
+    Next,
+}
+
+fn transport_button(
+    ui: &mut egui::Ui,
+    language: Language,
+    icon: Transport,
+    enabled: bool,
+) -> egui::Response {
+    let label = language.text(match icon {
+        Transport::Previous => Message::Previous,
+        Transport::Play => Message::Play,
+        Transport::Pause => Message::Pause,
+        Transport::Next => Message::Next,
+    });
+    ui.add_enabled(enabled, |ui: &mut egui::Ui| {
+        let primary = matches!(icon, Transport::Play | Transport::Pause);
+        let response = ui.add(egui::Button::new("").frame(false).min_size(egui::vec2(
+            if primary { PLAY_WIDTH } else { SKIP_WIDTH },
+            32.0,
+        )));
+        response.widget_info(|| {
+            egui::WidgetInfo::labeled(egui::WidgetType::Button, ui.is_enabled(), label)
+        });
+        let color = if primary || response.hovered() || response.has_focus() {
+            ui.visuals().selection.stroke.color
+        } else {
+            ui.style().interact(&response).fg_stroke.color
+        };
+        let center = response.rect.center();
+        let painter = ui.painter();
+        if response.has_focus() {
+            painter.rect_stroke(
+                response.rect.shrink(1.0),
+                6,
+                egui::Stroke::new(1.0_f32, color),
+                egui::StrokeKind::Inside,
+            );
+        }
+        let bar = |offset| {
+            painter.rect_filled(
+                egui::Rect::from_center_size(
+                    center + egui::vec2(offset, 0.0),
+                    egui::vec2(3.0, 14.0),
+                ),
+                1,
+                color,
+            )
+        };
+        if matches!(icon, Transport::Pause) {
+            bar(-3.5);
+            bar(3.5);
+        } else {
+            let direction = if matches!(icon, Transport::Previous) {
+                -1.0
+            } else {
+                1.0
+            };
+            let skip = !primary;
+            let x = if skip { -7.0 } else { -5.0 };
+            let point = |dx: f32, dy: f32| center + egui::vec2(direction * (x + dx), dy);
+            painter.add(egui::Shape::convex_polygon(
+                vec![point(0.0, -7.0), point(12.0, 0.0), point(0.0, 7.0)],
+                color,
+                egui::Stroke::NONE,
+            ));
+            if skip {
+                bar(direction * 7.0);
+            }
+        }
+        response
+    })
+    .on_hover_text(label)
+    .on_disabled_hover_text(label)
 }
 
 fn show_buffer_progress(progress: DownloadProgress, language: Language, ui: &mut egui::Ui) {
@@ -262,6 +351,63 @@ fn time(duration: Duration) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn transport_icons_have_clear_backgrounds_and_stay_centered_on_the_solid_panel() {
+        for width in [540.0, 760.0, 1240.0] {
+            let ctx = egui::Context::default();
+            let mut app = MusicApp::from_state(&ctx, Default::default(), None, None);
+            app.configure_context(&ctx);
+            let frame = || egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    egui::vec2(width, 680.0),
+                )),
+                ..Default::default()
+            };
+            let _ = ctx.run(frame(), |ctx| app.show(ctx));
+            let output = ctx.run(frame(), |ctx| app.show(ctx));
+            let rectangles: Vec<_> = output
+                .shapes
+                .iter()
+                .filter_map(|shape| match &shape.shape {
+                    egui::Shape::Rect(rect) => Some(rect),
+                    _ => None,
+                })
+                .collect();
+            let panel = rectangles
+                .iter()
+                .find(|shape| {
+                    (shape.rect.width() - width).abs() < 1.0
+                        && (shape.rect.bottom() - 680.0).abs() < 1.0
+                        && shape.fill == ctx.style().visuals.window_fill
+                        && shape.fill.a() == 255
+                })
+                .expect("solid player panel");
+            let icons: Vec<_> = output
+                .shapes
+                .iter()
+                .filter_map(|shape| match &shape.shape {
+                    egui::Shape::Path(path)
+                        if path.points.len() == 3
+                            && panel.rect.contains(path.points[0])
+                            && (path.points[0].y - path.points[2].y).abs() == 14.0 =>
+                    {
+                        Some(egui::Rect::from_points(&path.points))
+                    }
+                    _ => None,
+                })
+                .collect();
+            assert_eq!(icons.len(), 3);
+            assert!((icons[1].center().x - width / 2.0).abs() <= 2.0);
+            for icon in icons {
+                assert!(!rectangles.iter().any(|shape| shape.rect.height() == 32.0
+                    && shape.rect.contains_rect(icon)
+                    && shape.fill.a() > 0));
+            }
+            assert!(panel.rect.height() < 160.0);
+        }
+    }
 
     #[test]
     fn subtitles_button_opens_closes_and_reopens_the_window() {

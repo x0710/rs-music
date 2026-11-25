@@ -259,7 +259,8 @@ pub(in crate::app) fn show(app: &mut MusicApp, ui: &mut egui::Ui) {
 fn section(ui: &mut egui::Ui, title: &str, contents: impl FnOnce(&mut egui::Ui)) {
     egui::Frame::new()
         .fill(ui.visuals().window_fill)
-        .corner_radius(8)
+        .stroke(ui.visuals().window_stroke)
+        .corner_radius(12)
         .inner_margin(16)
         .show(ui, |ui| {
             ui.set_min_width(ui.available_width());

@@ -39,6 +39,8 @@ pub(in crate::app) struct Hall {
     platform: String,
     quality: String,
     search: Option<Task<SearchPage>>,
+    search_current: bool,
+    pending_search: Option<(Source, String, usize)>,
     search_history: Vec<String>,
     search_history_error: Option<(Message, String)>,
     // Pagination uses the last submission even while the user edits the search box.
@@ -78,6 +80,8 @@ impl Hall {
             platform: String::new(),
             quality: String::new(),
             search: None,
+            search_current: false,
+            pending_search: None,
             search_history: Vec::new(),
             search_history_error: None,
             submitted_query: String::new(),
@@ -143,16 +147,20 @@ pub(in crate::app) fn poll(app: &mut MusicApp, ctx: &egui::Context) -> bool {
     if let Some(result) = app.hall.search.as_ref().and_then(finished) {
         changed = true;
         app.hall.search = None;
-        match result {
-            Ok(page) => {
-                if page.tracks.is_empty() {
-                    app.hall.error = Some((Message::NoResults, String::new()));
+        if let Some((source, query, page)) = app.hall.pending_search.take() {
+            app.hall.start_search(source, query, page, ctx);
+        } else if std::mem::take(&mut app.hall.search_current) {
+            match result {
+                Ok(page) => {
+                    if page.tracks.is_empty() {
+                        app.hall.error = Some((Message::NoResults, String::new()));
+                    }
+                    app.hall.tracks = page.tracks;
+                    app.hall.has_next = page.has_next;
                 }
-                app.hall.tracks = page.tracks;
-                app.hall.has_next = page.has_next;
-            }
-            Err(error) => {
-                app.hall.error = Some((Message::SearchFailed, error));
+                Err(error) => {
+                    app.hall.error = Some((Message::SearchFailed, error));
+                }
             }
         }
     }
@@ -170,8 +178,11 @@ impl Hall {
 
     /// 提交当前输入。返回值表示搜索历史已更新，调用方据此决定是否保存历史。
     fn submit_search(&mut self, ctx: &egui::Context) -> bool {
+        if self.search_busy() && self.page == 1 && self.submitted_query == self.query.trim() {
+            return false;
+        }
         self.search_first_page(ctx);
-        if self.search.is_none() || self.search_history.first() == Some(&self.submitted_query) {
+        if !self.search_busy() || self.search_history.first() == Some(&self.submitted_query) {
             return false;
         }
         self.search_history
@@ -200,16 +211,32 @@ impl Hall {
         self.has_next = false;
         self.tracks.clear();
         self.error = None;
-        self.search = self
-            .catalog()
-            .filter(|_| !self.submitted_query.is_empty())
-            .map(|source| {
-                let query = self.submitted_query.clone();
-                spawn(ctx, move || {
-                    source
-                        .search_page(&query, page)
-                        .map_err(music_source::public_error)
-                })
-            });
+        self.invalidate_search();
+        if let Some(source) = self.catalog().filter(|_| !self.submitted_query.is_empty()) {
+            let query = self.submitted_query.clone();
+            if self.search.is_some() {
+                self.pending_search = Some((source, query, page));
+            } else {
+                self.start_search(source, query, page, ctx);
+            }
+        }
+    }
+
+    fn search_busy(&self) -> bool {
+        self.search_current || self.pending_search.is_some()
+    }
+
+    fn invalidate_search(&mut self) {
+        self.search_current = false;
+        self.pending_search = None;
+    }
+
+    fn start_search(&mut self, source: Source, query: String, page: usize, ctx: &egui::Context) {
+        self.search_current = true;
+        self.search = Some(spawn(ctx, move || {
+            source
+                .search_page(&query, page)
+                .map_err(music_source::public_error)
+        }));
     }
 }
