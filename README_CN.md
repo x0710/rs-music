@@ -1,64 +1,118 @@
-# rs-music
+<div align="center">
+  <img src="crates/rs-music-gui/assets/rs-music.svg" width="128" alt="rs-music 图标">
+  <h1>rs-music</h1>
+  <p>使用 Rust、egui 和 eframe 开发的原生桌面音乐播放器。</p>
+  <p><a href="README.md">English</a> · <strong>简体中文</strong></p>
+  <p><code>Rust 2024</code> · <code>Windows</code> · <code>Linux</code> · <code>GPL-3.0-or-later</code></p>
+</div>
 
-简体中文 | [English](README.md)
+---
 
-rs-music 是一个用 Rust 和 egui / eframe 编写的原生桌面音乐播放器，参考了 [LX Music](https://github.com/lyswhut/lx-music-desktop) 的使用体验。
+rs-music 把本地曲库、在线发现、可配置音源、同步歌词和统一播放队列放进一个轻量的原生应用，使用体验参考了 [LX Music](https://github.com/lyswhut/lx-music-desktop)。
 
-## 快速开始
+## ✨ 功能亮点
 
-安装稳定版 Rust。Linux 还需要 ALSA 开发库和 `pkg-config`。
+| | 功能 | 说明 |
+| --- | --- | --- |
+| 🎧 | 本地曲库 | 导入文件、递归扫描文件夹，也可以直接拖放音乐。 |
+| 🌐 | 音乐大厅 | 浏览网易云、QQ 音乐、酷狗和酷我的榜单与网友歌单。 |
+| 🔌 | 灵活音源 | 从文件或直链导入 LX 脚本、LX 导出包和 JSON 音源。 |
+| 🔁 | 自动换源 | 自动尝试兼容音源，并明确显示本次播放真正使用的来源。 |
+| 🎼 | 歌词与封面 | 同步歌词、卡拉 OK 扫色、透明字幕窗口和本地/在线封面。 |
+| 💾 | 智能下载 | 边下边播、复用有效缓存，并将音频和匹配歌词保存到本地。 |
 
-```sh
+本地歌曲和在线歌曲共用一个队列。双击歌曲会加入队列并播放；点击 **播放** 只播放该歌曲，不改变队列。
+
+## 🚀 快速开始
+
+### 环境要求
+
+- 稳定版 [Rust 工具链](https://www.rust-lang.org/tools/install)。
+- Linux 需要 ALSA 开发库和 <code>pkg-config</code>。
+
+在仓库根目录运行：
+
+~~~sh
 cargo run --release
-```
+~~~
 
-Linux 默认使用原生 Wayland。纯 X11 环境可设置 `RS_MUSIC_WINDOW_BACKEND=x11` 显式选择 X11。
+Linux 默认使用原生 Wayland。纯 X11 环境可运行：
 
-在 Linux 上，从仓库根目录安装图标和桌面入口后，应用菜单和 Wayland 任务切换器即可匹配项目图标。桌面入口通过桌面会话的 PATH 查找 rs-music 可执行文件。
+~~~sh
+RS_MUSIC_WINDOW_BACKEND=x11 cargo run --release
+~~~
 
-```sh
+<details>
+<summary><strong>Linux 桌面入口、托盘、字体与媒体控制</strong></summary>
+
+安装图标和桌面入口后，应用菜单与 Wayland 任务切换器即可正确匹配图标。桌面入口要求桌面会话的 <code>PATH</code> 中能找到 <code>rs-music</code>。
+
+~~~sh
 data_dir="${XDG_DATA_HOME:-$HOME/.local/share}"
 install -Dm644 crates/rs-music-gui/assets/rs-music.svg "$data_dir/icons/hicolor/scalable/apps/rs-music.svg"
 install -Dm644 -t "$data_dir/applications" packaging/linux/*.desktop
-```
+~~~
 
-Linux 通过 Fontconfig 查找系统字体和中文回退字体。可在「设置 → 界面 → 界面字体」切换，选择会在重启后保留。
+Fontconfig 负责查找系统字体和中文回退字体。可在 **设置 → 界面** 中切换字体，选择会在重启后保留。
 
-Linux 默认关闭窗口后在后台继续运行。托盘可恢复窗口或退出应用，可在「设置 → 界面 → 关闭窗口时」改为直接退出。桌面需要有系统托盘，例如 Waybar 的 `tray` 模块。托盘不可用时，关闭窗口会退出。
+默认关闭窗口后会在系统托盘继续播放。可通过托盘恢复窗口或退出，也可在 **设置 → 界面 → 关闭窗口时** 修改行为。系统没有可用托盘时，关闭窗口会直接退出。
 
-Linux 支持 MPRIS。窗口打开或隐藏到托盘时，都可以用媒体键或 `playerctl` 控制播放，例如 `playerctl -p rs_music play-pause`、`playerctl -p rs_music next` 和 `playerctl -p rs_music stop`。
+窗口显示或隐藏到托盘时都支持 MPRIS 和媒体键：
 
-## 使用指南
+~~~sh
+playerctl -p rs_music play-pause
+playerctl -p rs_music next
+playerctl -p rs_music stop
+~~~
 
-| 页面 | 功能 |
+</details>
+
+## 🧭 页面指南
+
+| 页面 | 用途 |
 | --- | --- |
-| 曲库 | 导入文件或递归扫描文件夹，也可以直接拖放。支持按文件名过滤。双击曲目会加入队列并播放；单击「播放」只播放该曲。 |
-| 队列 | 管理同一队列里的本地和在线歌曲。播放模式可在设置中切换。 |
-| 音乐大厅 | 浏览网易云、QQ 音乐、酷狗和酷我的热门曲目和歌单。打开歌单可把整张歌单加入队列，也可跳转到原站。 |
-| 音乐搜索 | 按歌曲或歌手搜索，回车可提交。支持切换平台和音质。搜索栏上方可复用或清空历史关键词。 |
-| 设置 | 更改界面语言和播放模式，导入、切换或移除音源，管理搜索配置和自动换源。 |
+| **曲库** | 浏览导入的本地音乐、按文件名筛选和管理文件。 |
+| **队列** | 在同一队列管理本地与在线歌曲，并选择播放模式。 |
+| **音乐大厅** | 浏览榜单和歌单、整张加入队列或访问原平台。 |
+| **音乐搜索** | 按歌曲或歌手搜索，切换平台与音质，复用历史关键词。 |
+| **设置** | 配置外观、下载、音源、搜索配置和自动换源。 |
 
-底部播放栏分别显示播放和缓冲进度。有音频总大小时显示缓冲百分比，未知总大小时显示已接收的数据量。在线播放采用边下边播，音频下载完成且总时长可用时可以拖动进度条。启用自动换源后，当前音源启动失败时会按成功次数从高到低尝试其他支持该平台的 LX 音源。同分保持原顺序。音频完整下载后才计入实际使用音源的成功次数，命中本地缓存不计入。切换成功时播放栏会显示实际使用的音源。
+### 播放
 
-### 歌词
+在线播放会在收到数据后尽快开始。播放栏分别显示播放进度和缓冲进度：
 
-播放栏在歌曲名两侧显示封面和当前歌词。点击底部封面可查看大字完整歌词。点击播放栏的「字幕」可打开透明置顶窗口，上下两行交替显示当前句和下一句。当前句按时间戳扫色，下一句到点后在原位开始扫色。按住字幕窗口内的鼠标左键可拖动窗口。在「设置 → 界面」可选择亮色、暗色或跟随系统，也可调整缩放，点击百分比恢复 100%。带时间戳的歌词会随播放高亮和滚动，音频可跳转时也可以点击歌词行定位。
+- 已知响应大小时显示缓冲字节数和百分比。
+- 未知大小时显示已经接收的数据量。
+- 下载完成且时长可用后可以拖动进度条。
+- 加载期间主播放按钮会切换为 **停止加载**。
+- 播放来源会区分首选音源、自动换源、直链和本地缓存。
 
-- 本地歌曲读取同目录下同名的 UTF-8 `.lrc` 文件，例如 `歌曲.flac` 对应 `歌曲.lrc`。
-- 网易云歌曲按歌曲 ID 获取歌词。其他在线平台会尝试用歌曲名和歌手匹配网易云版本。
-- 在线歌曲优先使用平台提供的封面，缺少时尝试匹配网易云版本。本地歌曲支持同名的 `.jpg`、`.jpeg`、`.png` 文件和音频中嵌入的 JPEG 或 PNG 封面。没有可用封面时，播放器会生成默认封面。
+启用自动换源后，兼容的 LX 音源会按完整下载成功次数从高到低尝试；同分保持原顺序，命中缓存不会影响排序。
 
-### 在线音源
+### 歌词与封面
 
-在「设置 → 音源管理」粘贴 JS、LX 导出包或 JSON 音源的 HTTP(S) 直链，点击「从 URL 导入」。导入后保存一份音源内容，重启时直接使用本地副本。
+播放栏会显示封面和当前歌词。点击封面可进入大字歌词页面；启用 **字幕** 后会打开透明置顶窗口，用上下两行交替显示歌词。
 
-音乐搜索默认使用 iTunes，结果可打开对应网页。要在应用内播放，可在「设置 → 音源管理 → 导入音源…」加载 LX 脚本或提供播放地址的 JSON 配置。
+- 带时间戳的歌词会随播放高亮和滚动；音频支持跳转时可以点击歌词行定位。
+- 本地歌曲读取同目录下同名的 UTF-8 <code>.lrc</code> 文件，例如 <code>Song.flac</code> 对应 <code>Song.lrc</code>。
+- 网易云歌曲按曲目 ID 获取歌词，其他平台会尽量按歌曲名和歌手匹配。
+- 本地封面支持同名 <code>.jpg</code>、<code>.jpeg</code>、<code>.png</code> 文件以及音频内嵌的 JPEG/PNG。
+- 在线歌曲优先使用平台封面，缺少时尝试匹配网易云版本。
 
-LX 支持 UTF-8 编码的 `.js`（最大 2 MiB）和 `.lx.json` 导出文件。酷狗（`kg`）、酷我（`kw`）、咪咕（`mg`）、QQ 音乐（`tx`）和网易云音乐（`wy`）均有内置搜索。播放能力和音质取决于所选脚本及上游服务。也可以在音源管理中为当前平台导入 JSON 搜索配置。
+## 🔌 在线音源
 
-以下 JSON 示例使用占位地址。
+在 **设置 → 音源管理** 中可以导入、选择、复制原始链接或删除音源。支持：
 
-```json
+- 最大 2 MiB 的 UTF-8 LX <code>.js</code> 文件。
+- <code>.lx.json</code> 导出包。
+- JSON 搜索或播放配置。
+- 上述文件的 HTTP(S) 直链。
+
+酷狗（<code>kg</code>）、酷我（<code>kw</code>）、咪咕（<code>mg</code>）、QQ 音乐（<code>tx</code>）和网易云音乐（<code>wy</code>）均有内置搜索；默认也可使用 iTunes 搜索。播放能力和音质取决于所选脚本及其上游服务。
+
+### JSON 音源示例
+
+~~~json
 {
   "name": "My music catalog",
   "search_url": "https://music.example.com/search",
@@ -68,54 +122,79 @@ LX 支持 UTF-8 编码的 `.js`（最大 2 MiB）和 `.lx.json` 导出文件。�
   "artist": "/artist",
   "audio_url": "/stream"
 }
-```
+~~~
 
-应用用 GET 发出搜索请求。`results` 指向结果数组，其他 JSON 指针相对于单条结果。若接口只返回歌曲 ID，可配置 `"track_id": "/id"` 和 `"playback": {"url": "https://music.example.com/play", "id_parameter": "id", "audio_url": "/url"}`，由应用另行获取播放地址。JSON 音源的音频地址使用 HTTPS，单首在线音频的大小上限为 40 MiB。
+搜索使用 GET。<code>results</code> 指向结果数组，其他 JSON 指针相对于单条结果。若搜索只返回歌曲 ID，可增加：
 
-## 缓存和自动保存
+~~~json
+{
+  "track_id": "/id",
+  "playback": {
+    "url": "https://music.example.com/play",
+    "id_parameter": "id",
+    "audio_url": "/url"
+  }
+}
+~~~
 
-- **音频缓存**。时长达到 20 秒的在线音频完整下载后会写入磁盘，保留 14 天。重播时优先读取有效缓存或已保存的音频，可跳过音源解析和音频下载。
-- **自动下载歌曲和歌词**：可在「设置 → 下载」分别开关，默认均开启，下载目录默认为系统音乐目录下的应用子目录（通常是 `~/Music/rs-music`）。歌词与音频并行获取，保存为同目录下同名的 `.lrc` 文件。音频缓冲完成后，可在播放栏选择「保存到本地」或「不保存」。两项都未选择时，应用在歌曲自然播完后按自动下载歌曲设置处理。
-- 不足 20 秒的曲目跳过自动保存。缓冲完成后可点击「保存到本地」，启用了歌词保存时会一并保存歌词。
-- **LX 初始化缓存**。可缓存的配置响应没有过期时间，重启后可以复用。歌曲的播放地址按需解析。
-- **清理缓存**。在「设置 → 缓存」可按写入时间清理音频、音乐大厅和 LX 初始化缓存，支持最近 5、10、30 分钟、最近 1 小时、最近 24 小时或全部时间。
+JSON 音源要求使用 HTTPS 音频地址，单首在线音频的响应大小上限为 40 MiB。
 
-Linux 默认存储位置如下。设置了 XDG 目录时，应用使用对应的位置。
+## 💾 下载、缓存与数据
 
-| 内容 | 位置 |
+### 下载
+
+- 音频和歌词保存可在 **设置 → 下载** 中分别开关，默认均开启。
+- 常见 Linux 环境的默认目录是 <code>~/Music/rs-music</code>。
+- 歌词与音频使用相同文件名，并以 <code>.lrc</code> 扩展名保存在同一目录。
+- 不足 20 秒的歌曲不会写入缓存或自动保存；用户仍可点击 **保存到本地** 手动保留。
+
+### 缓存
+
+- 时长达到 20 秒的在线音频完整下载后缓存 14 天。
+- 再次播放时会先检查有效缓存和已经保存的音频，再决定是否解析音源。
+- 榜单、歌单列表和详情缓存 30 分钟，歌单封面缓存 7 天。
+- LX 初始化响应可以跨重启复用。
+- **设置 → 缓存** 支持按最近时间范围清理或全部清理。
+
+### Linux 存储位置
+
+应用会遵循 XDG 目录覆盖配置。
+
+| 内容 | 默认位置 |
 | --- | --- |
-| 设置、音源、曲库与队列 | `~/.local/share/rs-music/state.json` |
-| 搜索历史 | `~/.local/share/rs-music/search-history.json` |
-| 音频缓存 | `~/.cache/rs-music/audio/` |
-| LX 初始化缓存 | `~/.cache/rs-music/lx-init-v1/` |
-| 音乐大厅缓存 | `~/.cache/rs-music/discovery-v1/` |
+| 设置、音源、曲库与队列 | <code>~/.local/share/rs-music/state.json</code> |
+| 搜索历史 | <code>~/.local/share/rs-music/search-history.json</code> |
+| 保存的音频与歌词 | <code>~/Music/rs-music/</code> |
+| 音频缓存 | <code>~/.cache/rs-music/audio/</code> |
+| LX 初始化缓存 | <code>~/.cache/rs-music/lx-init-v1/</code> |
+| 音乐大厅缓存 | <code>~/.cache/rs-music/discovery-v1/</code> |
 
-音乐大厅的热门曲目、网友歌单列表和歌单内曲目各自独立分页。打开歌单可查看封面、平台提供的介绍和原站链接。榜单、歌单列表和详情缓存 30 分钟，歌单封面缓存 7 天。点击「刷新」可更新当前平台的榜单和网友歌单所在页，或更新已打开的歌单详情。
+## 🧰 问题排查
 
-## 终端日志
+日志会写入标准错误。网络错误包含操作、目标主机和可用的底层原因，同时隐藏请求路径、查询参数与凭据。
 
-日志写到标准错误。网络错误会记录出错的操作、目标主机和可用的底层原因，例如 DNS 解析失败、连接超时或 TLS 证书错误。收到异常响应时会记录 HTTP 状态或响应解析位置。请求 URL 的路径、查询参数和凭据会被隐藏。可用下面的命令收集调试日志。
-
-```sh
+~~~sh
 RUST_LOG=warn,rs_music_gui=debug,rs_music_core=debug cargo run 2>rs-music.log
-```
+~~~
 
-## 开发
+## 🛠 开发
 
-[模块与维护指南](docs/architecture.md) 包含按功能查找代码的索引、在线播放流程和配置兼容性说明。
+[模块与维护指南](docs/architecture.md) 提供代码索引、在线播放流程和配置兼容性说明。
 
-- `crates/rs-music-core` 负责平台目录、LX 脚本、音频请求与歌词解析。
-- `crates/rs-music-gui` 负责原生窗口、页面、播放与歌词同步。
-- `crates/rs-music-storage` 负责配置、搜索历史、音频缓存与歌曲、歌词的本地保存。
+| Crate | 职责 |
+| --- | --- |
+| <code>rs-music-core</code> | 平台目录、LX 脚本、音频请求和歌词解析。 |
+| <code>rs-music-gui</code> | 原生界面、播放、页面和歌词同步。 |
+| <code>rs-music-storage</code> | 配置、历史记录、缓存和音频/歌词保存。 |
 
-```sh
+~~~sh
 cargo fmt --all -- --check
 cargo test --workspace
 cargo build --workspace
-```
+~~~
 
-后续计划包括自建歌单、媒体键和逐字歌词。
+后续计划包括自建歌单和逐字歌词。
 
-## 开源许可
+## 📄 开源许可
 
-你可以选择按 [GNU 通用公共许可证第 3 版](LICENSE)或自由软件基金会发布的任何后续版本使用、修改和再分发 rs-music（`GPL-3.0-or-later`）。第三方依赖和导入的音源脚本各自适用其许可证。
+rs-music 使用 [GNU 通用公共许可证第 3 版](LICENSE)，也可以选择自由软件基金会发布的任何后续版本（<code>GPL-3.0-or-later</code>）。第三方依赖和导入的音源脚本分别适用其各自许可证。
