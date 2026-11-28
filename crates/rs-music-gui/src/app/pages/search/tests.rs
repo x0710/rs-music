@@ -43,6 +43,7 @@ fn script(name: &str, platform: &str, handler: &str) -> SavedSource {
                 }} }});"
         ),
         platform: None,
+        import_url: None,
     }
 }
 
@@ -134,6 +135,78 @@ fn source_list_switches_directly_between_saved_and_builtin_sources() {
     click(&mut app, "iTunes");
     assert_eq!(app.hall.selection().source, None);
     assert!(app.hall.importing.is_none());
+}
+
+#[test]
+fn url_import_records_a_trimmed_link() {
+    let source = script("Linked source", "kg", "return undefined;");
+    let imported = sources::load_document_from_url(
+        Ok((source.script, source.contents)),
+        "  https://example.org/source.js  ",
+    )
+    .unwrap();
+    assert_eq!(
+        imported.1.import_url.as_deref(),
+        Some("https://example.org/source.js")
+    );
+}
+
+#[test]
+fn source_manager_copies_links_only_for_url_imports() {
+    let ctx = egui::Context::default();
+    let local = script("Local source", "kg", "return undefined;");
+    let mut linked = script("Linked source", "wy", "return undefined;");
+    let address = "https://example.org/source.js";
+    linked.import_url = Some(address.into());
+    let state = rs_music_storage::State {
+        sources: vec![local, linked],
+        source_selection: Some(SourceSelection::default()),
+        ..Default::default()
+    };
+    let mut app = MusicApp::from_state(&ctx, state, None, None);
+    let mut frame = |events| {
+        ctx.run(
+            egui::RawInput {
+                events,
+                ..Default::default()
+            },
+            |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| show_source_settings(&mut app, ui));
+            },
+        )
+    };
+    let initial = frame(vec![]);
+    let label = Language::English.text(Message::CopySourceUrl);
+    let buttons: Vec<_> = initial
+        .shapes
+        .iter()
+        .filter_map(|shape| match &shape.shape {
+            egui::Shape::Text(text) if text.galley.job.text == label => {
+                Some(text.galley.rect.translate(text.pos.to_vec2()).center())
+            }
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        buttons.len(),
+        1,
+        "only the URL-imported source has a copy button"
+    );
+
+    let pos = buttons[0];
+    let pointer = |pressed| egui::Event::PointerButton {
+        pos,
+        button: egui::PointerButton::Primary,
+        pressed,
+        modifiers: egui::Modifiers::NONE,
+    };
+    frame(vec![egui::Event::PointerMoved(pos), pointer(true)]);
+    let clicked = frame(vec![pointer(false)]);
+    assert!(
+        clicked.platform_output.commands.iter().any(
+            |command| matches!(command, egui::OutputCommand::CopyText(text) if text == address)
+        )
+    );
 }
 
 #[test]
@@ -324,6 +397,7 @@ fn deleting_sources_reindexes_selection_and_restores_builtin_search() {
                 "artist":"/artist", "track_id":"/hash"
             }"#
         .into(),
+        import_url: None,
     };
     let mut hall = Hall::new(
         vec![unused, source.clone(), catalog.clone()],

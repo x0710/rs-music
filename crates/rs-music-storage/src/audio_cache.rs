@@ -14,6 +14,7 @@ pub fn default_music_directory() -> Option<PathBuf> {
     UserDirs::new().map(|user| {
         user.audio_dir()
             .map_or_else(|| user.home_dir().join("Music"), Path::to_path_buf)
+            .join("rs-music")
     })
 }
 
@@ -118,13 +119,18 @@ impl CachedTrack {
     pub fn open(&self) -> io::Result<File> {
         match self.open_cache() {
             Err(error) if error.kind() == io::ErrorKind::NotFound => {
-                let legacy = self.default_dir.as_ref().map(|dir| dir.join("rs-music"));
+                // Releases before the app-specific directory was introduced saved directly in
+                // the system music directory. Keep those files discoverable after upgrading.
+                let legacy = self.default_dir.as_deref().and_then(Path::parent);
                 for directory in [
                     self.music_dir.as_deref(),
                     self.default_dir
                         .as_deref()
                         .filter(|dir| Some(*dir) != self.music_dir.as_deref()),
-                    legacy.as_deref(),
+                    legacy.filter(|dir| {
+                        Some(*dir) != self.music_dir.as_deref()
+                            && Some(*dir) != self.default_dir.as_deref()
+                    }),
                 ]
                 .into_iter()
                 .flatten()
@@ -297,6 +303,31 @@ fn audio_extension(bytes: &[u8]) -> &'static str {
 mod tests {
     use super::*;
     use std::io::Read;
+
+    #[test]
+    fn default_downloads_use_the_rs_music_subdirectory() {
+        if let Some(directory) = default_music_directory() {
+            assert_eq!(directory.file_name().unwrap(), "rs-music");
+        }
+    }
+
+    #[test]
+    fn tracks_saved_in_the_previous_music_root_remain_available() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path().join("Music");
+        let cache = AudioCache {
+            cache_dir: temp.path().join("cache"),
+            music_dir: Some(root.join("rs-music")),
+        };
+        let track = cache.track(&["legacy"], "Old download".into());
+        let old_path = track.output_path(&root, "wav");
+        fs::create_dir_all(&root).unwrap();
+        fs::write(&old_path, b"legacy audio").unwrap();
+
+        let mut audio = Vec::new();
+        track.open().unwrap().read_to_end(&mut audio).unwrap();
+        assert_eq!(audio, b"legacy audio");
+    }
 
     #[test]
     fn expired_cache_is_bypassed_and_pruned_without_removing_saved_audio() {

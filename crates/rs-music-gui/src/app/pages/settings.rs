@@ -236,7 +236,7 @@ pub(in crate::app) fn show(app: &mut MusicApp, ui: &mut egui::Ui) {
                     .or_else(rs_music_storage::default_music_directory);
                 let path = directory
                     .as_deref()
-                    .map_or_else(|| "Music".into(), std::path::Path::to_string_lossy);
+                    .map_or_else(|| "Music/rs-music".into(), std::path::Path::to_string_lossy);
                 ui.add(egui::Label::new(path.as_ref()).truncate())
                     .on_hover_text(path.as_ref());
                 app.dirty |= before != app.downloads;

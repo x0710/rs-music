@@ -339,7 +339,7 @@ impl MusicApp {
         self.pause_on_load = false;
         self.seek_preview = None;
         self.playback_error = None;
-        self.hall.fallback_source = None;
+        self.hall.playback_origin = None;
         #[cfg(target_os = "linux")]
         {
             self.seeked = None;
@@ -650,8 +650,14 @@ impl MusicApp {
             let completed = !matches!(self.current, Some(QueueTrack::Online(_)))
                 || pages::search::finish_online(self, ctx);
             self.audio.stop();
-            if completed && let Some(entry) = self.next_track(true).cloned() {
-                self.play(entry, ctx);
+            if completed {
+                if let Some(entry) = self.next_track(true).cloned() {
+                    self.play(entry, ctx);
+                } else {
+                    self.hall.playback_origin = None;
+                }
+            } else {
+                self.hall.playback_origin = None;
             }
         }
         let save_completed = self.save_changes(ctx);

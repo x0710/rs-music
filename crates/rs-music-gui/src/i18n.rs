@@ -102,6 +102,7 @@ macro_rules! messages {
 
 messages! {
     PlayNext => "Play next", "下一首播放";
+    Stop => "Stop loading", "停止加载";
     CopyTitle => "Copy song title", "复制歌名";
     Settings => "Settings", "设置";
     About => "About", "关于";
@@ -149,10 +150,14 @@ messages! {
     ManageSources => "Sources", "音源管理";
     NoImportedSources => "No imported sources", "暂无导入的音源";
     AutoSwitchSource => "Automatically switch sources", "自动换源";
+    CopySourceUrl => "Copy source URL", "复制音源链接";
     DeleteSource => "Delete", "删除";
-    ActiveSource => "Active", "使用中";
+    PreferredSource => "Preferred", "首选";
     ActiveCatalog => "Search catalog in use", "用于搜索";
     AutoSwitchedSource => "Switched source automatically", "已自动换源";
+    PlaybackSource => "Playback source", "播放来源";
+    LocalCache => "Local cache", "本地缓存";
+    DirectUrl => "Direct link", "直链";
     SourceFailed => "Could not import source", "无法导入音源";
     Platform => "Platform", "平台";
     Quality => "Quality", "音质";

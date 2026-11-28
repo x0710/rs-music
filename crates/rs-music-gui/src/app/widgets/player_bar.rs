@@ -1,4 +1,4 @@
-use super::super::{Message, MusicApp, Page};
+use super::super::{Message, MusicApp, Page, pages::search::PlaybackOrigin};
 use super::{artwork, track_row::show_track_title};
 use crate::{
     audio::{ArchiveState, DownloadProgress},
@@ -32,9 +32,9 @@ pub(in crate::app) fn show(app: &mut MusicApp, ui: &mut egui::Ui) {
         );
     });
     if matches!(app.current, Some(QueueTrack::Online(_)))
-        && let Some(source) = &app.hall.fallback_source
+        && let Some(origin) = &app.hall.playback_origin
     {
-        let notice = format!("{} · {source}", language.text(Message::AutoSwitchedSource));
+        let notice = playback_origin_text(origin, language);
         ui.add(
             egui::Label::new(RichText::new(&notice).color(ui.visuals().selection.stroke.color))
                 .truncate(),
@@ -114,6 +114,29 @@ pub(in crate::app) fn show(app: &mut MusicApp, ui: &mut egui::Ui) {
     }
 }
 
+fn playback_origin_text(origin: &PlaybackOrigin, language: Language) -> String {
+    match origin {
+        PlaybackOrigin::Cache => format!(
+            "{} · {}",
+            language.text(Message::PlaybackSource),
+            language.text(Message::LocalCache)
+        ),
+        PlaybackOrigin::DirectUrl => format!(
+            "{} · {}",
+            language.text(Message::PlaybackSource),
+            language.text(Message::DirectUrl)
+        ),
+        PlaybackOrigin::Source {
+            name,
+            fallback: true,
+        } => format!("{} · {name}", language.text(Message::AutoSwitchedSource)),
+        PlaybackOrigin::Source {
+            name,
+            fallback: false,
+        } => format!("{} · {name}", language.text(Message::PlaybackSource)),
+    }
+}
+
 const SKIP_WIDTH: f32 = 36.0;
 const PLAY_WIDTH: f32 = 44.0;
 
@@ -127,14 +150,14 @@ fn centered_transport(app: &mut MusicApp, language: Language, ui: &mut egui::Ui)
         {
             app.play(entry, ui.ctx());
         }
-        let toggle = if app.audio.playing() {
-            Transport::Pause
-        } else {
-            Transport::Play
-        };
-        let can_play = app.hall.download.is_none() && app.has_playback_selection();
-        if transport_button(ui, language, toggle, can_play).clicked() {
-            app.toggle_playback(ui.ctx());
+        let primary = primary_transport(app.hall.download.is_some(), app.audio.playing());
+        let enabled = matches!(primary, Transport::Stop) || app.has_playback_selection();
+        if transport_button(ui, language, primary, enabled).clicked() {
+            if matches!(primary, Transport::Stop) {
+                app.stop_playback();
+            } else {
+                app.toggle_playback(ui.ctx());
+            }
         }
         if transport_button(ui, language, Transport::Next, app.can_go_next()).clicked()
             && let Some(id) = app.next_track(false).cloned()
@@ -166,12 +189,23 @@ fn volume_control(app: &mut MusicApp, language: Language, ui: &mut egui::Ui) {
     }
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Transport {
     Previous,
     Play,
     Pause,
+    Stop,
     Next,
+}
+
+fn primary_transport(loading: bool, playing: bool) -> Transport {
+    if loading {
+        Transport::Stop
+    } else if playing {
+        Transport::Pause
+    } else {
+        Transport::Play
+    }
 }
 
 fn transport_button(
@@ -184,10 +218,11 @@ fn transport_button(
         Transport::Previous => Message::Previous,
         Transport::Play => Message::Play,
         Transport::Pause => Message::Pause,
+        Transport::Stop => Message::Stop,
         Transport::Next => Message::Next,
     });
     ui.add_enabled(enabled, |ui: &mut egui::Ui| {
-        let primary = matches!(icon, Transport::Play | Transport::Pause);
+        let primary = matches!(icon, Transport::Play | Transport::Pause | Transport::Stop);
         let response = ui.add(egui::Button::new("").frame(false).min_size(egui::vec2(
             if primary { PLAY_WIDTH } else { SKIP_WIDTH },
             32.0,
@@ -220,7 +255,13 @@ fn transport_button(
                 color,
             )
         };
-        if matches!(icon, Transport::Pause) {
+        if matches!(icon, Transport::Stop) {
+            painter.rect_filled(
+                egui::Rect::from_center_size(center, egui::vec2(13.0, 13.0)),
+                2,
+                color,
+            );
+        } else if matches!(icon, Transport::Pause) {
             bar(-3.5);
             bar(3.5);
         } else {
@@ -351,6 +392,47 @@ fn time(duration: Duration) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn loading_replaces_the_primary_transport_with_stop() {
+        assert_eq!(primary_transport(true, false), Transport::Stop);
+        assert_eq!(primary_transport(true, true), Transport::Stop);
+        assert_eq!(primary_transport(false, true), Transport::Pause);
+        assert_eq!(primary_transport(false, false), Transport::Play);
+    }
+
+    #[test]
+    fn playback_origin_distinguishes_primary_fallback_cache_and_direct_links() {
+        let language = Language::English;
+        assert_eq!(
+            playback_origin_text(&PlaybackOrigin::Cache, language),
+            "Playback source · Local cache"
+        );
+        assert_eq!(
+            playback_origin_text(&PlaybackOrigin::DirectUrl, language),
+            "Playback source · Direct link"
+        );
+        assert_eq!(
+            playback_origin_text(
+                &PlaybackOrigin::Source {
+                    name: "Primary".into(),
+                    fallback: false,
+                },
+                language
+            ),
+            "Playback source · Primary"
+        );
+        assert_eq!(
+            playback_origin_text(
+                &PlaybackOrigin::Source {
+                    name: "Backup".into(),
+                    fallback: true,
+                },
+                language
+            ),
+            "Switched source automatically · Backup"
+        );
+    }
 
     #[test]
     fn transport_icons_have_clear_backgrounds_and_stay_centered_on_the_solid_panel() {

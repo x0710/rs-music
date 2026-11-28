@@ -1,5 +1,5 @@
-use super::Hall;
 use super::lyrics::load_and_save_lyrics;
+use super::{Hall, PlaybackOrigin};
 use crate::{
     app::{
         Message, MusicApp,
@@ -31,7 +31,7 @@ pub(in crate::app) struct Playback {
     lyric_target: Option<(String, Track)>,
     lyric_load: Option<Task<Option<Lyrics>>>,
     lyrics_permission: Option<mpsc::Sender<()>>,
-    pub(super) task: Task<(OnlineAudio, Option<String>)>,
+    pub(super) task: Task<(OnlineAudio, PlaybackOrigin)>,
     cancelled: Arc<AtomicBool>,
     monitor: DownloadMonitor,
 }
@@ -122,7 +122,7 @@ pub(super) fn poll_download(app: &mut MusicApp) -> bool {
     {
         changed = true;
         match result {
-            Ok((mut audio, fallback_source)) => {
+            Ok((mut audio, origin)) => {
                 if let Some(permission) = playback.lyrics_permission.take() {
                     audio.enable_lyrics_archive(permission);
                 }
@@ -137,7 +137,7 @@ pub(super) fn poll_download(app: &mut MusicApp) -> bool {
                             app.now_playing
                                 .online(platform, track, playback.lyric_load.take());
                         }
-                        app.hall.fallback_source = fallback_source;
+                        app.hall.playback_origin = Some(origin);
                     }
                     Err(error) => {
                         let error = rs_music_core::error_details(error.as_ref());
@@ -254,6 +254,7 @@ impl Hall {
                 .iter()
                 .find(|document| !document.script && document.fingerprint() == *key)
         });
+        let has_document = document.is_some();
         let source = if online.source.is_some() {
             document
                 .and_then(|document| Source::from_document(false, &document.contents).ok())
@@ -266,6 +267,18 @@ impl Hall {
         let track = &online.track;
         let platform = &online.platform;
         let title = track.title.clone();
+        let selected_origin = PlaybackOrigin::Source {
+            name: source.name().to_owned(),
+            fallback: false,
+        };
+        let stream_origin = if has_document
+            || track.audio_url.is_none()
+            || (platform.is_empty() && matches!(source, Source::ITunes))
+        {
+            selected_origin.clone()
+        } else {
+            PlaybackOrigin::DirectUrl
+        };
         let cancelled = Arc::new(AtomicBool::new(false));
         let worker_cancelled = Arc::clone(&cancelled);
         let quality = if *platform == self.platform && !self.quality.is_empty() {
@@ -334,7 +347,7 @@ impl Hall {
                 } = online;
                 if let Some(track) = &cached_track {
                     match OnlineAudio::open_cached(track, &monitor) {
-                        Ok(audio) => return Ok((audio, None)),
+                        Ok(audio) => return Ok((audio, PlaybackOrigin::Cache)),
                         Err(error) if error.kind() == ErrorKind::NotFound => {}
                         Err(error) => {
                             tracing::warn!(error = %rs_music_core::error_details(&error), "Could not read cached audio")
@@ -357,18 +370,24 @@ impl Hall {
                         || worker_cancelled.load(Ordering::Relaxed),
                         |stream| OnlineAudio::open(stream, cached_track.clone(), &monitor),
                     )?;
-                    let (id, fallback_name) = if let Some(index) = used {
+                    let (id, origin) = if let Some(index) = used {
                         let (id, document) = &alternatives[index];
-                        (Some(id.clone()), Some(document.name.clone()))
+                        (
+                            Some(id.clone()),
+                            PlaybackOrigin::Source {
+                                name: document.name.clone(),
+                                fallback: true,
+                            },
+                        )
                     } else {
-                        (primary_id, None)
+                        (primary_id, selected_origin)
                     };
                     if let Some(id) = id {
                         audio.on_download_complete(move || {
                             report(PlaybackEvent::SourceSucceeded(id))
                         });
                     }
-                    return Ok((audio, fallback_name));
+                    return Ok((audio, origin));
                 }
                 if matches!(source, Source::ITunes) && track.audio_url.is_none() {
                     if source_key.is_some() {
@@ -386,7 +405,7 @@ impl Hall {
                     .stream_track(track)
                     .map_err(music_source::public_error)?;
                 let audio = OnlineAudio::open(stream, cached_track, &monitor)?;
-                Ok((audio, None))
+                Ok((audio, stream_origin))
             }),
         });
         ctx.request_repaint();

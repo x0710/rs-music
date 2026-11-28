@@ -14,8 +14,18 @@ pub(super) fn poll_import(app: &mut MusicApp, ctx: &egui::Context) -> bool {
     app.hall.importing = None;
     match result {
         Ok((source, document, pair)) => {
-            let index = match app.hall.saved.iter().position(|saved| saved == &document) {
-                Some(index) => index,
+            let index = match app.hall.saved.iter().position(|saved| {
+                saved.script == document.script && saved.contents == document.contents
+            }) {
+                Some(index) => {
+                    if document.import_url.is_some()
+                        && app.hall.saved[index].import_url != document.import_url
+                    {
+                        app.hall.saved[index].import_url = document.import_url;
+                        app.dirty = true;
+                    }
+                    index
+                }
                 None => {
                     let index = app.hall.saved.len();
                     app.hall.saved.push(document);
@@ -221,6 +231,20 @@ impl Hall {
 pub(super) fn load_document(
     input: Result<(bool, String), Box<dyn std::error::Error>>,
 ) -> Result<(Source, SavedSource, bool), String> {
+    load_document_with_url(input, None)
+}
+
+pub(super) fn load_document_from_url(
+    input: Result<(bool, String), Box<dyn std::error::Error>>,
+    address: &str,
+) -> Result<(Source, SavedSource, bool), String> {
+    load_document_with_url(input, Some(address.trim().to_owned()))
+}
+
+fn load_document_with_url(
+    input: Result<(bool, String), Box<dyn std::error::Error>>,
+    import_url: Option<String>,
+) -> Result<(Source, SavedSource, bool), String> {
     let result = (|| {
         let (script, contents) = input?;
         let source = Source::from_document(script, &contents)?;
@@ -229,6 +253,7 @@ pub(super) fn load_document(
             script,
             contents,
             platform: source.platform().map(str::to_owned),
+            import_url,
         };
         Ok((source, document, true))
     })();

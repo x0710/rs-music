@@ -83,9 +83,14 @@ impl OnlineAudio {
         let mut audio = Self::start(stream, length, monitor)?;
         if let Some(track) = track.clone() {
             audio.status.download.on_complete(Box::new(move |download| {
-                if download.eligible_for_persistence()
-                    && let Err(error) = track.cache(&download.bytes())
-                {
+                if !download.eligible_for_persistence() {
+                    tracing::debug!(
+                        minimum_seconds = MIN_PERSISTED_DURATION.as_secs(),
+                        "Skipping cache for short or unverifiable online audio"
+                    );
+                    return;
+                }
+                if let Err(error) = track.cache(&download.bytes()) {
                     tracing::warn!(error = %rs_music_core::error_details(&error), "Could not cache online audio");
                 }
             }));
@@ -668,7 +673,7 @@ mod tests {
     }
 
     #[test]
-    fn automatic_storage_requires_at_least_twenty_seconds_but_manual_save_does_not() {
+    fn cache_and_automatic_storage_require_twenty_seconds_but_manual_save_does_not() {
         let download = |samples: u32| {
             let data_len = samples * 2;
             let mut wav = b"RIFF".to_vec();

@@ -21,6 +21,13 @@ pub(in crate::app) use view::{find_track, show};
 
 const SEARCH_HISTORY_LIMIT: usize = 50;
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(in crate::app) enum PlaybackOrigin {
+    Cache,
+    DirectUrl,
+    Source { name: String, fallback: bool },
+}
+
 pub(in crate::app) struct Hall {
     query: String,
     search_composing: bool,
@@ -51,7 +58,7 @@ pub(in crate::app) struct Hall {
     audio_cache: Option<AudioCache>,
     playback_events: mpsc::Receiver<PlaybackEvent>,
     playback_sender: mpsc::Sender<PlaybackEvent>,
-    pub(in crate::app) fallback_source: Option<String>,
+    pub(in crate::app) playback_origin: Option<PlaybackOrigin>,
     error: Option<(Message, String)>,
 }
 
@@ -91,7 +98,7 @@ impl Hall {
             audio_cache: AudioCache::system(),
             playback_events,
             playback_sender,
-            fallback_source: None,
+            playback_origin: None,
             error: None,
         };
         // Snapshots from before source selection was stored already contain the imported files.

@@ -6,6 +6,8 @@ pub struct SavedSource {
     pub script: bool,
     pub contents: String,
     pub platform: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub import_url: Option<String>,
 }
 
 impl SavedSource {
@@ -13,6 +15,39 @@ impl SavedSource {
     pub fn fingerprint(&self) -> String {
         use sha2::{Digest, Sha256};
         format!("{:x}", Sha256::digest(self.contents.as_bytes()))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn old_saved_sources_without_an_import_url_remain_compatible() {
+        let source: SavedSource = serde_json::from_str(
+            r#"{"name":"Example","script":true,"contents":"source","platform":null}"#,
+        )
+        .unwrap();
+        assert_eq!(source.import_url, None);
+    }
+
+    #[test]
+    fn import_url_round_trips_when_present() {
+        let source = SavedSource {
+            name: "Example".into(),
+            script: true,
+            contents: "source".into(),
+            platform: None,
+            import_url: Some("https://example.org/source.js".into()),
+        };
+        let saved = serde_json::to_string(&source).unwrap();
+        assert_eq!(
+            serde_json::from_str::<SavedSource>(&saved)
+                .unwrap()
+                .import_url
+                .as_deref(),
+            Some("https://example.org/source.js")
+        );
     }
 }
 

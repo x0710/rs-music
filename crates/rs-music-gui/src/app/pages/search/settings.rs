@@ -1,4 +1,7 @@
-use super::{Hall, sources::load_document};
+use super::{
+    Hall,
+    sources::{load_document, load_document_from_url},
+};
 use crate::{
     app::{Message, MusicApp, tasks::spawn},
     i18n::Language,
@@ -61,7 +64,8 @@ pub(in crate::app) fn show_source_settings(app: &mut MusicApp, ui: &mut egui::Ui
             let address = hall.source_url.clone();
             hall.error = None;
             hall.importing = Some(spawn(ui.ctx(), move || {
-                load_document(Source::download_document(&address))
+                let downloaded = Source::download_document(&address);
+                load_document_from_url(downloaded, &address)
             }));
         }
     });
@@ -91,10 +95,15 @@ pub(in crate::app) fn show_source_settings(app: &mut MusicApp, ui: &mut egui::Ui
                 selected = Some(index);
             }
             if hall.source_index == Some(index) {
-                ui.label(language.text(Message::ActiveSource));
+                ui.label(language.text(Message::PreferredSource));
             }
             if hall.catalog_index == Some(index) {
                 ui.label(language.text(Message::ActiveCatalog));
+            }
+            if let Some(address) = &source.import_url
+                && ui.button(language.text(Message::CopySourceUrl)).clicked()
+            {
+                ui.ctx().copy_text(address.clone());
             }
             if ui
                 .add_enabled(
